@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve images returned by Pi tools so Cursor models can see screenshots opened from a file path.
+
 ## 0.8.1
 
 - HTTP/1.1 fallback reports the real RunSSE status and headers. The first BidiAppend still goes out after RunSSE is issued and before those headers arrive.
