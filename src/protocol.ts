@@ -395,6 +395,8 @@ export async function* decode(
         usage = u
         outputSource = "measured"
       }
+      // false: the dashboard was read and had nothing. null: the read is still
+      // running, so the estimate stands and the deferred ledger keeps the debt.
       counted = u === false || !!u
     } else if (calls > 0) {
       close?.()

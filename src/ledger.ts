@@ -33,6 +33,8 @@ export const STEP_WAIT = {
   owedFor: 600_000,
 }
 
+const HANDBACK_MS = 30
+
 // claimed are the usage events already counted, by account, conversation
 // and time, so that two steps of one conversation never count the same one.
 const claimed = new Map()
@@ -272,23 +274,35 @@ export function ledger(tok, conv, since, signal, kept, { before } = {}) {
   let mine = null
   let theirs = null
   let over = false
+  const assign = (usage, carry) => {
+    if (over) {
+      const left = addUsage(carry, usage)
+      if (left) owe(debtKey, { carry: left })
+      return
+    }
+    theirs = addUsage(theirs, carry)
+    mine = addUsage(mine, usage)
+  }
   const gather = (opts) =>
     collect(tok, conv, { ...opts, over: () => over, abortFetch: before !== undefined }).then((r) => {
-      theirs = addUsage(theirs, r.carry)
+      let usage = null
+      let carry = r.carry && { ...r.carry }
       for (const e of r.events ?? []) {
-        if (e.at >= since - 1000) mine = addUsage(mine, e.usage)
-        else theirs = addUsage(theirs, e.usage)
+        if (e.at >= since - 1000) usage = addUsage(usage, e.usage)
+        else carry = addUsage(carry, e.usage)
       }
+      assign(usage, carry)
       return r
     })
   let collecting = null
+  let reading = null
   const debt = kept ? owed.get(debtKey) : undefined
   const timer = debt ? setTimeout(() => (collecting = gather()), Math.max(0, debt.ready - Date.now())) : null
   timer?.unref?.()
   const takeMine = () => {
     const u = mine
     mine = null
-    return u
+    return u ?? false
   }
   const take = () => {
     const u = addUsage(theirs, mine)
@@ -302,7 +316,7 @@ export function ledger(tok, conv, since, signal, kept, { before } = {}) {
       const waits = stepsWait(m)
       if (!kept) {
         const r = waits
-          ? await usageEvents(tok, conv, since, 1, { poll: true, signal }).catch((e) => {
+          ? await usageEvents(tok, conv, since, 1, { poll: true, first: 0, signal }).catch((e) => {
               trace?.note("usage", { error: e })
               return {}
             })
@@ -311,14 +325,39 @@ export function ledger(tok, conv, since, signal, kept, { before } = {}) {
         else if (!r.refused) misses.set(key, m + 1)
         return r.usage ?? null
       }
+      // A stateless Run of a kept conversation returns tools before Pi runs
+      // them. Record the debt and ask once in the background: a slow dashboard
+      // must not hold the tool batch. Later steps and the final settlement
+      // collect it, and claimed timestamps keep it from being counted twice.
       owe(debtKey, { since, n: 1, ready: Date.now() + STEP_WAIT.owedAt })
       if (waits) {
-        const r = await gather({ poll: true, signal })
-        if (!canRead(tok)) return null
-        if (r.short) misses.set(key, m + 1)
-        else misses.delete(key)
+        let ready = false
+        reading = gather({ poll: false, signal }).then((r) => {
+          ready = true
+          if (!canRead(tok)) return null
+          if (r.short) misses.set(key, m + 1)
+          else misses.delete(key)
+          return true
+        })
+        const set = flights.get(debtKey) ?? new Set()
+        flights.set(debtKey, set.add(reading))
+        reading.finally(() => {
+          set.delete(reading)
+          if (!set.size && flights.get(debtKey) === set) flights.delete(debtKey)
+        })
+        if (HANDBACK_MS > 0) {
+          const won = await Promise.race([
+            reading.then(() => true),
+            sleep(HANDBACK_MS, signal, "resolve").then(() => false),
+          ])
+          if (won) return takeMine()
+        }
+        queueMicrotask(() => {
+          if (ready) takeMine()
+        })
+        return false
       } else misses.set(key, m + 1)
-      return takeMine() ?? false
+      return false
     },
     async owed(final) {
       if (!kept) return null

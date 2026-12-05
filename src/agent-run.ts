@@ -9,7 +9,7 @@ import { clientVersion } from "./client.ts"
 import { canRead, ledger, owe, STEP_WAIT, usageKey } from "./ledger.ts"
 import { NATIVE_LIMITS, NativeSessionError, nativeSessions } from "./native-session.ts"
 import { buildRun, decode, exec, usageOf, type BlobStore, type ChatTool, type Conversation, type Frame, type ModelParam, type Payload, type RunError, type RunEvent } from "./protocol.ts"
-import { cancelledOpen, open, type Connect, type RunStream } from "./transport.ts"
+import { cancelledOpen, open, type Connect, type EarlyWrite, type RunStream } from "./transport.ts"
 import { trace } from "./trace.ts"
 
 export type RunArgs = {
@@ -28,6 +28,7 @@ export type RunArgs = {
   onPayload?: (payload: Payload) => unknown
   headers?: Record<string, string | null | undefined>
   headerWaitMs?: number
+  firstFrameWaitMs?: number
   toolIdleMs?: number
 }
 
@@ -100,7 +101,7 @@ export function resumeRun(prepared: { owner: NativeOwner }, estimate: number, si
   return withDelivery(prepared.owner, resumed.events)
 }
 
-async function runOnce({ tok, base, id, tools, conv, convID, signal, maxMode, params, connect, onResponse, onPayload, headers, headerWaitMs, toolIdleMs }: RunArgs): Promise<RunResult> {
+async function runOnce({ tok, base, id, tools, conv, convID, signal, maxMode, params, connect, onResponse, onPayload, headers, headerWaitMs, firstFrameWaitMs, toolIdleMs }: RunArgs): Promise<RunResult> {
   const cid = convID || randomUUID()
   const since = Date.now()
   const book = ledger(tok, cid, since, signal, !!convID)
@@ -113,7 +114,11 @@ async function runOnce({ tok, base, id, tools, conv, convID, signal, maxMode, pa
   }
   const { first, blobs } = buildRun(conv.msgs, conv.last, tools, modelId, cid, { maxMode, params })
   const version = await clientVersion()
-  const o = await open({ base, tok, headers, version, signal, connect, headerWaitMs })
+  // HTTP/1.1 sends this as BidiAppend after RunSSE is issued and before its
+  // headers, so a server that answers only after that append cannot deadlock
+  // open(). HTTP/2 writes it on its own stream once the response is open.
+  const pending: EarlyWrite[] = [{ chunk: frame(first), cb() {} }]
+  const o = await open({ base, tok, headers, version, signal, connect, headerWaitMs, firstFrameWaitMs, pending })
   if (o.error) return book.done(), { ...o, h1: !!o.h1 }
   if (onResponse) await onResponse({ status: o.status, headers: o.headers ?? {} })
   const { session, req } = o
@@ -145,7 +150,7 @@ async function runOnce({ tok, base, id, tools, conv, convID, signal, maxMode, pa
     book.done()
     return cancelledOpen()
   }
-  send(first)
+  if (!o.h1 && pending.length === 0) send(first)
   if (o.status < 200 || o.status > 299) {
     const chunks: Buffer[] = []
     let bodyCut = false
@@ -305,7 +310,7 @@ function nativeTransport(req: RunStream, close: () => void, fail: (e: unknown) =
   }
 }
 
-async function runNative({ tok, base, id, tools, conv, convID, signal, maxMode, params, native, connect, onResponse, onPayload, headers, headerWaitMs }: RunArgs & { native: NativeOwner }): Promise<RunResult> {
+async function runNative({ tok, base, id, tools, conv, convID, signal, maxMode, params, native, connect, onResponse, onPayload, headers, headerWaitMs, firstFrameWaitMs }: RunArgs & { native: NativeOwner }): Promise<RunResult> {
   const cid = convID || randomUUID()
   const since = Date.now()
   const accounting = new AbortController()
@@ -358,7 +363,8 @@ async function runNative({ tok, base, id, tools, conv, convID, signal, maxMode, 
     return { error: native.error }
   }
   const version = await clientVersion()
-  const o = await open({ base, tok, headers, version, signal: native.ac.signal, connect, headerWaitMs })
+  const pending: EarlyWrite[] = [{ chunk: frame(first), cb() {} }]
+  const o = await open({ base, tok, headers, version, signal: native.ac.signal, connect, headerWaitMs, firstFrameWaitMs, pending })
   if (o.error) {
     native.fail(o.error)
     nativeSessions.forget(native)
@@ -381,7 +387,7 @@ async function runNative({ tok, base, id, tools, conv, convID, signal, maxMode, 
       nativeSessions.forget(native)
       return { error: native.error, h1: !!o.h1 }
     }
-    native.send(first)
+    if (!o.h1 && pending.length === 0) native.send(first)
     native.accounting.started()
     if (o.status < 200 || o.status > 299) {
       const chunks: Buffer[] = []

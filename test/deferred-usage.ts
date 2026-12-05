@@ -60,7 +60,7 @@ const E2 = { inputTokens: 4, outputTokens: 2240, cacheReadTokens: 181266, cacheW
 const prompt = (e: typeof E1) => e.inputTokens + e.cacheReadTokens + e.cacheWriteTokens
 
 test("a step's prompt_tokens is its own Run's; what it collected of an earlier step is magpie_deferred", async () => {
-  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 40, owedAt: 0 })
+  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 40, owedAt: 0, handback: 8 })
   const conv = "8a462df8-0000-4000-8000-000000000001"
   const since = Date.now() - 30_000
   const shown: unknown[] = []
@@ -88,7 +88,7 @@ test("a step's prompt_tokens is its own Run's; what it collected of an earlier s
 })
 
 test("distinct same-millisecond events in one response are billed together, not again on later fetches", async () => {
-  Object.assign(STEP_WAIT, { first: 0, every: 1, until: 5, owedAt: 60_000 })
+  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 5, owedAt: 60_000, handback: 8 })
   const tok = "same-millisecond-account"
   const conv = "same-millisecond-conversation"
   const since = Date.now() - 30_000
@@ -116,7 +116,7 @@ test("distinct same-millisecond events in one response are billed together, not 
 })
 
 test("a step that owed nothing has no magpie_deferred", async () => {
-  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 200, owedAt: 0 })
+  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 200, owedAt: 0, handback: 50 })
   const conv = "8a462df8-0000-4000-8000-000000000002"
   const since = Date.now()
   globalThis.fetch = (async () =>
@@ -157,4 +157,84 @@ test("clearLedger empties owed and misses", () => {
   clearLedger()
   assert.equal(owed.size, 0)
   assert.equal(misses.size, 0)
+})
+
+test("a kept stateless tool batch returns while its usage read is still pending", async () => {
+  Object.assign(STEP_WAIT, { first: 1500, every: 50, until: 20, owedAt: 0, ask: 5000 })
+  const conv = "kept-stateless-background-read"
+  const since = Date.now()
+  let release: (value: Response) => void = () => {}
+  let reads = 0
+  globalThis.fetch = (async () => {
+    reads += 1
+    return new Promise<Response>((resolve) => {
+      release = resolve
+    })
+  }) as typeof fetch
+  const book = ledger("tok", conv, since, undefined, true)
+  const started = Date.now()
+  const usage = await step(book)
+  assert.ok(Date.now() - started < 100, "the tool batch waited for the dashboard")
+  assert.equal(reads, 1)
+  assert.equal(usage.prompt_tokens, 0)
+  assert.equal(usage.magpie_deferred, undefined)
+  release(Response.json({
+    usageEventsDisplay: [{ timestamp: String(since + 10), conversationId: conv, tokenUsage: E1 }],
+  }))
+  await new Promise((resolve) => setImmediate(resolve))
+  const final = ledger("tok", conv, since + 1, undefined, true)
+  const billed = await final.owed(true)
+  final.done()
+  assert.deepEqual(billed, {
+    input: E1.inputTokens,
+    output: E1.outputTokens,
+    cacheRead: E1.cacheReadTokens,
+    cacheWrite: E1.cacheWriteTokens,
+    reasoning: 0,
+  })
+  const again = await step(ledger("tok", conv, since + 2, undefined, true))
+  assert.equal(again.prompt_tokens, 0)
+  assert.equal(again.magpie_deferred, undefined)
+})
+
+test("usage that arrives after the ledger closes is carried once, and a final settlement claims it once", async () => {
+  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 20, owedAt: 0, ask: 5000, handback: 0 })
+  const conv = "kept-stateless-close-before-read"
+  const since = Date.now()
+  const holds = new Set<ReturnType<typeof setInterval>>()
+  let release: (value: Response) => void = () => {}
+  globalThis.fetch = (async () => new Promise<Response>((resolve) => {
+    const hold = setInterval(() => {}, 500)
+    holds.add(hold)
+    release = (value) => {
+      clearInterval(hold)
+      holds.delete(hold)
+      resolve(value)
+    }
+  })) as typeof fetch
+  try {
+    const book = ledger("tok", conv, since, undefined, true)
+    const usage = await step(book)
+    assert.equal(usage.prompt_tokens, 0)
+    const final = ledger("tok", conv, since + 1, undefined, true)
+    const settling = final.owed(true)
+    release(Response.json({
+      usageEventsDisplay: [{ timestamp: String(since + 10), conversationId: conv, tokenUsage: E1 }],
+    }))
+    const billed = await settling
+    final.done()
+    assert.deepEqual(billed, {
+      input: E1.inputTokens,
+      output: E1.outputTokens,
+      cacheRead: E1.cacheReadTokens,
+      cacheWrite: E1.cacheWriteTokens,
+      reasoning: 0,
+    })
+    assert.equal(owed.has(usageKey("tok", conv)), false)
+    const again = await step(ledger("tok", conv, since + 2, undefined, true))
+    assert.equal(again.prompt_tokens, 0)
+    assert.equal(again.magpie_deferred, undefined)
+  } finally {
+    for (const hold of holds) clearInterval(hold)
+  }
 })

@@ -228,6 +228,7 @@ export function statusOf(status, code, msg) {
     return out(400, "input is too long for the model's context: " + msg)
   if (code === "invalid_argument") return out(400, msg)
   if (code === "unavailable") return out(503, msg)
+  if (code === "deadline_exceeded") return out(504, msg)
   if (code) return out(502, msg)
   return out(status, msg)
 }

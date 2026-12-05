@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.1
+
+- HTTP/1.1 fallback reports the real RunSSE status and headers. The first BidiAppend still goes out after RunSSE is issued and before those headers arrive.
+- A RunSSE request that never returns headers, or a successful one that never sends a Run frame, now ends on its own 30 second deadline. BidiAppend keeps its own timeout. Cancelling the turn is still a cancellation.
+- A stateless tool batch in a kept conversation no longer waits out a slow usage read before the tools are returned. The read continues in the background, and the deferred ledger still attributes it once.
+
 ## 0.8.0
 
 - Selecting another Cursor model while fast is on carries it to that model when the response is finished and the model supports fast at the current thinking level. The previous model stays on. A busy response, a model without support, or a model that is already on does not record another change. Turning it off does not turn off the model being left.

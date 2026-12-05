@@ -54,6 +54,8 @@ export type RunAnswerOptions = {
   onPayload?: (payload: unknown) => unknown
   headers?: Record<string, string | null | undefined>
   headerWaitMs?: number
+  /** How long HTTP/1.1 RunSSE may take for headers and then its first frame. */
+  firstFrameWaitMs?: number
   toolIdleMs?: number
 }
 
@@ -101,6 +103,7 @@ async function answer({
   onPayload,
   headers,
   headerWaitMs,
+  firstFrameWaitMs,
   toolIdleMs,
 }: RunAnswerOptions): Promise<RunAnswerResult> {
   const chat = {
@@ -144,7 +147,7 @@ async function answer({
   const conv = conversation(chat, listed)
   let base = await resolveAgentURL(tok, false, signal)
   const once = () => {
-    const args: RunArgs = { tok, base, id, tools: listed, conv, convID, signal, maxMode, params, connect, onResponse, onPayload, headers, headerWaitMs, toolIdleMs }
+    const args: RunArgs = { tok, base, id, tools: listed, conv, convID, signal, maxMode, params, connect, onResponse, onPayload, headers, headerWaitMs, firstFrameWaitMs, toolIdleMs }
     return startRun(prepared, args)
   }
   let ran = await once()

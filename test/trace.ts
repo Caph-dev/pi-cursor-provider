@@ -365,7 +365,7 @@ test("usage reads a tool step makes after runAnswer returns stay in its turn, fo
   usage = 403
   await answer(step)
   const report = await doctor()
-  assert.match(turnLines(report, 1).join("\n"), /^ {4}usage read unavailable \(503\) ×\d+$/m)
+  assert.match(turnLines(report, 1).join("\n"), /^ {4}usage read unavailable \(503\)$/m)
   assert.match(turnLines(report, 2).join("\n"), /^ {4}usage read refused \(403\)$/m)
   assert.equal(report.includes("Outside any turn"), false)
   assert.match(report, /^ {2}This account: .*Cursor refuses its usage events until \d\d:\d\d:\d\dZ\.$/m)
