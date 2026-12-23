@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.2
+
 - Preserve images returned by Pi tools so Cursor models can see screenshots opened from a file path.
 
 ## 0.8.1
