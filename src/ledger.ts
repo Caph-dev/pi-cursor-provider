@@ -31,9 +31,8 @@ export const STEP_WAIT = {
   retryEvery: 10,
   owedAt: 5000,
   owedFor: 600_000,
+  handback: 30,
 }
-
-const HANDBACK_MS = 30
 
 // claimed are the usage events already counted, by account, conversation
 // and time, so that two steps of one conversation never count the same one.
@@ -345,10 +344,10 @@ export function ledger(tok, conv, since, signal, kept, { before } = {}) {
           set.delete(reading)
           if (!set.size && flights.get(debtKey) === set) flights.delete(debtKey)
         })
-        if (HANDBACK_MS > 0) {
+        if (STEP_WAIT.handback > 0) {
           const won = await Promise.race([
             reading.then(() => true),
-            sleep(HANDBACK_MS, signal, "resolve").then(() => false),
+            sleep(STEP_WAIT.handback, signal, "resolve").then(() => false),
           ])
           if (won) return takeMine()
         }

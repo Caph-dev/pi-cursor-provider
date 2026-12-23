@@ -4,7 +4,8 @@
 // magpie_deferred: a client that reads prompt_tokens as how full the
 // context is (pi) once saw an earlier step's prompt added to its own.
 import assert from "node:assert/strict"
-import { afterEach, test } from "node:test"
+import { afterEach, before, test } from "node:test"
+import { clientVersion } from "../src/client.ts"
 import { pb } from "../src/codec.ts"
 import { clearLedger, ledger, owed, misses, STEP_WAIT, usageKey } from "../src/ledger.ts"
 import { decode } from "../src/run.ts"
@@ -12,6 +13,11 @@ import { decode } from "../src/run.ts"
 const realFetch = globalThis.fetch
 const wait = { ...STEP_WAIT }
 
+// Fetch headers read the Cursor CLI version from disk on first use. Warm it
+// before the timing-sensitive handback tests so this I/O is not in the race.
+before(async () => {
+  await clientVersion()
+})
 afterEach(() => {
   globalThis.fetch = realFetch
   Object.assign(STEP_WAIT, wait)
@@ -60,7 +66,7 @@ const E2 = { inputTokens: 4, outputTokens: 2240, cacheReadTokens: 181266, cacheW
 const prompt = (e: typeof E1) => e.inputTokens + e.cacheReadTokens + e.cacheWriteTokens
 
 test("a step's prompt_tokens is its own Run's; what it collected of an earlier step is magpie_deferred", async () => {
-  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 40, owedAt: 0, handback: 8 })
+  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 40, owedAt: 0, handback: 1000 })
   const conv = "8a462df8-0000-4000-8000-000000000001"
   const since = Date.now() - 30_000
   const shown: unknown[] = []
@@ -116,7 +122,7 @@ test("distinct same-millisecond events in one response are billed together, not 
 })
 
 test("a step that owed nothing has no magpie_deferred", async () => {
-  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 200, owedAt: 0, handback: 50 })
+  Object.assign(STEP_WAIT, { first: 0, every: 10, until: 200, owedAt: 0, handback: 1000 })
   const conv = "8a462df8-0000-4000-8000-000000000002"
   const since = Date.now()
   globalThis.fetch = (async () =>
